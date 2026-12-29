@@ -15,6 +15,7 @@
     "@aws-sdk/client-cognito-identity-provider": "^3.1104.0",
     "@aws-sdk/client-timestream-query": "^3.1104.0",
     "@aws-sdk/credential-providers": "^3.1104.0",
+    "@fontsource/ibm-plex-sans": "^6.0.1",
     "@tailwindcss/vite": "^4.3.2",
     "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.3",

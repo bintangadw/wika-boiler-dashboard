@@ -1,289 +1,149 @@
-import { useState, useEffect, useMemo } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
+import { FileDown } from 'lucide-react'
+import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import LogDownload from '../components/LogDownload'
 import DailyEfficiencyDownload from '../components/DailyEfficiencyDownload'
-const API_BASE = `http://${window.location.hostname}:4000`
+import { levels, loadRates, number, numeric, reading, request } from '../monitoring'
 
-import {
-  LineChart,
-  Line,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
-  ResponsiveContainer,
-} from 'recharts'
-
-const waterLevelLabels = ['Critical', 'Low', 'Max']
-
-const TIME_RANGES = [
-  { label: '15 Menit', value: '15m' },
-  { label: '1 Jam', value: '1h' },
-  { label: '6 Jam', value: '6h' },
-  { label: '1 Hari', value: '1d' },
-  { label: '1 Bulan', value: '1mo' },
-  { label: '6 Bulan', value: '6mo' },
-  { label: '1 Tahun', value: '1y' },
-  { label: '5 Tahun', value: '5y' },
-  { label: 'Maks', value: 'max' },
+const ranges = {
+  '15m': '15 menit', '1h': '1 jam', '6h': '6 jam', '1d': '1 hari', '1mo': '1 bulan',
+  '6mo': '6 bulan', '1y': '1 tahun', '5y': '5 tahun', max: 'Maksimum',
+}
+const charts = [
+  { key: 'temperature', title: 'Suhu heater', unit: '°C', color: '#ffb672', digits: 1 },
+  { key: 'pressure', title: 'Tekanan', unit: 'bar', color: '#a7d5ff', digits: 2 },
+  { key: 'level', title: 'Level air', color: '#60edff' },
+  { key: 'energy', title: 'Energi total', unit: 'kWh', color: '#ffe470', digits: 2 },
+  { key: 'cost', title: 'Biaya dan efisiensi per periode', unit: 'Rp', color: '#ffe470' },
 ]
 
-function formatTimeLabel(dateStr, rangeValue) {
-  const date = new Date(dateStr)
-  const pad = (n) => String(n).padStart(2, '0')
-
-  if (['15m', '1h', '6h', '1d'].includes(rangeValue)) {
-    return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+async function history(range, signal, plcId) {
+  const rows = await request(`history?range=${encodeURIComponent(range)}`, { signal, plcId })
+  if (!Array.isArray(rows) || rows.some(r => !r || !Number.isFinite(Date.parse(r.bucket_time)))) {
+    throw new Error('Format riwayat tidak sesuai. Hubungi admin.')
   }
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
-  if (['1mo', '6mo'].includes(rangeValue)) {
-    return `${pad(date.getDate())} ${months[date.getMonth()]}`
-  }
-  return `${months[date.getMonth()]} '${String(date.getFullYear()).slice(2)}`
-}
-
-function mapWaterLevelNumeric(ta, tb) {
-  if (ta === 1 && tb === 0) return 2 // Max
-  if (ta === 0 && tb === 1) return 1 // Low
-  if (ta === 0 && tb === 0) return 0 // Critical
-  return 2 // fallback
-}
-
-function formatFullDate(date) {
-  const pad = (n) => String(n).padStart(2, '0')
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
-  const wib = new Date(date.toLocaleString('en-US', { timeZone: 'Asia/Jakarta' }))
-  return `${pad(wib.getDate())} ${months[wib.getMonth()]} ${wib.getFullYear()}, ${pad(wib.getHours())}:${pad(wib.getMinutes())}`
-}
-
-async function fetchHistory(range) {
-  const res = await fetch(`${API_BASE}/api/history?range=${range}`)
-  const rows = await res.json()
-
-  return rows.map((row) => ({
-    time: formatTimeLabel(new Date(row.bucket_time), range),
-    fullDate: formatFullDate(new Date(row.bucket_time)),
-    temperature: +(row.suhu / 10).toFixed(1),
-    pressure: +(((row.tekanan - 400) / 1600) * 10).toFixed(2),
-    kwh: +(row.kwh_meter * (1 / 400)).toFixed(1),
-    cumulativeKwh: +(row.cumulative_kwh * (1 / 400)).toFixed(2),
-    waterLevel: row.water_level_severity,
-  }))
-}
-
-function RangeSelector({ value, onChange, className = '' }) {
-  return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className={`bg-white/15 text-white text-sm rounded-lg px-3 py-1.5 border border-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400 ${className}`}
-    >
-      {TIME_RANGES.map((r) => (
-        <option key={r.value} value={r.value} className="bg-slate-800 text-white">
-          {r.label}
-        </option>
-      ))}
-    </select>
-  )
-}
-
-function StatsView() {
-  const [globalRange, setGlobalRange] = useState('1h')
-  const [overviewData, setOverviewData] = useState([])
-
-  useEffect(() => {
-    fetchHistory(globalRange).then(setOverviewData)
-  }, [globalRange])
-
-  return (
-    <div className="p-8 flex flex-col gap-8">
-      <div className="flex items-center justify-between flex-wrap gap-4">
-        <h2 className="text-2xl font-bold text-white">Statistics</h2>
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-white/70">Rentang Waktu Global:</span>
-          <RangeSelector value={globalRange} onChange={setGlobalRange} />
-        </div>
-      </div>
-
-      {localStorage.getItem('userRole') === 'admin' && (
-        <>
-        <LogDownload />
-        <DailyEfficiencyDownload />
-      </>
-      )}
-
-      <div className="glass-panel rounded-3xl p-6">
-        <h3 className="text-white font-semibold mb-4">Overview</h3>
-        <ResponsiveContainer width="100%" height={300}>
-          <LineChart data={overviewData}>
-            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.15)" />
-            <XAxis dataKey="time" stroke="rgba(255,255,255,0.6)" fontSize={12} />
-            <YAxis stroke="rgba(255,255,255,0.6)" fontSize={12} />
-            <Tooltip
-              contentStyle={{ backgroundColor: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8 }}
-              labelStyle={{ color: '#e2e8f0' }}
-              labelFormatter={(label, payload) => payload?.[0]?.payload?.fullDate || label}
-            />
-            <Legend />
-            <Line isAnimationActive={false} type="monotone" dataKey="temperature" stroke="#fb923c" strokeWidth={2} dot={false} name="Temp (°C)" />
-            <Line isAnimationActive={false} type="monotone" dataKey="pressure" stroke="#60a5fa" strokeWidth={2} dot={false} name="Pressure (bar)" />
-            <Line isAnimationActive={false} type="monotone" dataKey="cumulativeKwh" stroke="#facc15" strokeWidth={2} dot={false} name="Power (kWh)" />
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <ChartCard title="Temperature (°C)" dataKey="temperature" color="#fb923c" globalRange={globalRange} />
-        <ChartCard title="Pressure (bar)" dataKey="pressure" color="#60a5fa" globalRange={globalRange} />
-        <ChartCard title="Power (kWh)" dataKey="cumulativeKwh" color="#facc15" globalRange={globalRange} />
-        <WaterLevelChartCard globalRange={globalRange} />
-        <CostEfficiencyChartCard globalRange={globalRange} />
-      </div>
-    </div>
-  )
-}
-
-function ChartCard({ title, dataKey, color, globalRange }) {
-  const [range, setRange] = useState(globalRange)
-  const [data, setData] = useState([])
-
-  useEffect(() => {
-    setRange(globalRange)
-  }, [globalRange])
-
-  useEffect(() => {
-    fetchHistory(range).then(setData)
-  }, [range])
-
-  return (
-    <div className="glass-panel rounded-3xl p-6">
-      <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-        <h3 className="text-white font-semibold">{title}</h3>
-        <RangeSelector value={range} onChange={setRange} className="text-xs px-2 py-1" />
-      </div>
-      <ResponsiveContainer width="100%" height={200}>
-        <LineChart data={data}>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.15)" />
-          <XAxis dataKey="time" stroke="rgba(255,255,255,0.6)" fontSize={10} />
-          <YAxis stroke="rgba(255,255,255,0.6)" fontSize={10} />
-          <Tooltip
-            contentStyle={{ backgroundColor: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8 }}
-            labelStyle={{ color: '#e2e8f0' }}
-            labelFormatter={(label, payload) => payload?.[0]?.payload?.fullDate || label}
-          />
-          <Line isAnimationActive={false} type="monotone" dataKey={dataKey} stroke={color} strokeWidth={2} dot={false} />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
-  )
-}
-
-function WaterLevelChartCard({ globalRange }) {
-  const [range, setRange] = useState(globalRange)
-  const [data, setData] = useState([])
-
-  useEffect(() => {
-    setRange(globalRange)
-  }, [globalRange])
-
-  useEffect(() => {
-    fetchHistory(range).then(setData)
-  }, [range])
-
-  return (
-    <div className="glass-panel rounded-3xl p-6">
-      <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-        <h3 className="text-white font-semibold">Water Level</h3>
-        <RangeSelector value={range} onChange={setRange} className="text-xs px-2 py-1" />
-      </div>
-      <ResponsiveContainer width="100%" height={200}>
-        <LineChart data={data}>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.15)" />
-          <XAxis dataKey="time" stroke="rgba(255,255,255,0.6)" fontSize={10} />
-          <YAxis
-            stroke="rgba(255,255,255,0.6)"
-            fontSize={10}
-            domain={[0, 2]}
-            ticks={[0, 1, 2]}
-            tickFormatter={(val) => waterLevelLabels[val] ?? ''}
-          />
-          <Tooltip
-            contentStyle={{ backgroundColor: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8 }}
-            labelStyle={{ color: '#e2e8f0' }}
-            formatter={(val) => [waterLevelLabels[val], 'Status']}
-            labelFormatter={(label, payload) => payload?.[0]?.payload?.fullDate || label}
-          />
-          <Line isAnimationActive={false} type="stepAfter" dataKey="waterLevel" stroke="#22d3ee" strokeWidth={2} dot={false} />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
-  )
-}
-
-const RANGE_TO_SECONDS = {
-  '15m': 900, '1h': 3600, '6h': 21600, '1d': 86400,
-  '1mo': 2592000, '6mo': 15552000, '1y': 31536000, '5y': 157680000, max: 315360000,
-}
-
-function CostEfficiencyChartCard({ globalRange }) {
-  const [range, setRange] = useState(globalRange)
-  const [data, setData] = useState([])
-
-  useEffect(() => {
-    setRange(globalRange)
-  }, [globalRange])
-
- useEffect(() => {
-  async function load() {
-    const rows = await fetchHistory(range)
-    const settingsRes = await fetch(`${API_BASE}/api/settings`, {
-      headers: { Authorization: `Bearer ${localStorage.getItem('authToken')}` },
-    })
-    if (!settingsRes.ok) {
-      console.error('Gagal ambil settings untuk chart efisiensi')
-      return
+  const ticks = ['15m', '1h', '6h', '1d'].includes(range) ? { hour: '2-digit', minute: '2-digit' }
+    : ['1mo', '6mo'].includes(range) ? { day: 'numeric', month: 'short' } : { month: 'short', year: '2-digit' }
+  const formatter = new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', ...ticks })
+  return rows.map(row => {
+    const date = new Date(row.bucket_time)
+    const level = numeric(row.water_level_severity)
+    return {
+      time: formatter.format(date),
+      date: date.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta', dateStyle: 'medium', timeStyle: 'short' }),
+      temperature: reading(row.suhu, 10, 1), pressure: reading(row.tekanan, 160, 2, 400),
+      energy: reading(row.cumulative_kwh, 400, 2),
+      energyExact: numeric(row.cumulative_kwh) === null ? null : numeric(row.cumulative_kwh) / 400,
+      level: levels[level] ? level : null,
     }
-    const settings = await settingsRes.json()
-    const kwhPrice = Number(settings.kwh_price) || 0
-    const gasCostRef = Number(settings.gas_cost_ref) || 0
+  })
+}
 
-    const processed = rows.map((row, i) => {
-      const prevKwh = i === 0 ? row.cumulativeKwh : rows[i - 1].cumulativeKwh
-      const deltaKwh = Math.max(0, row.cumulativeKwh - prevKwh)
-      const periodCost = +(deltaKwh * kwhPrice).toFixed(0)
-      const periodGasEquivalent = +((gasCostRef / 1000) * deltaKwh).toFixed(0)
-      const periodEfficiency = periodGasEquivalent - periodCost
-      return { time: row.time, fullDate: row.fullDate, periodCost, periodEfficiency }
-    })
-    setData(processed)
-  }
-  load()
-}, [range])
+function withCosts(rows, rates) {
+  return rows.map((row, i) => {
+    const prev = rows[i - 1]?.energyExact
+    if (prev == null || row.energyExact == null || row.energyExact < prev) return row
+    const kwh = row.energyExact - prev
+    const cost = Math.round(kwh * rates.kwhPrice)
+    return { ...row, cost, savings: Math.round(kwh * rates.gasCostRef / 1000) - cost }
+  })
+}
 
+function Range({ label, value, onChange }) {
+  return <select aria-label={label} value={value} onChange={event => onChange(event.target.value)}>
+    {value === '' && <option value="" disabled>Beragam</option>}
+    {Object.entries(ranges).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+  </select>
+}
+
+function Plot({ chart, result, retry }) {
+  const { key, color, digits } = chart
+  const water = key === 'level'
+  const cost = key === 'cost'
+  const rows = result?.rows
+  if (result?.error) return <div className="plot-state" role="alert">{result.error}<button className="action" onClick={retry}>Coba lagi</button></div>
+  if (!rows) return <div className="plot-state" role="status">Memuat riwayat…</div>
+  if (!rows.some(r => r[key] != null)) return <p className="plot-state">Data belum cukup. Pilih rentang yang lebih panjang.</p>
+  const dots = rows.filter(r => r[key] != null).length === 1
   return (
-    <div className="glass-panel rounded-3xl p-6">
-      <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-        <h3 className="text-white font-semibold">Efisiensi Biaya (per periode)</h3>
-        <RangeSelector value={range} onChange={setRange} className="text-xs px-2 py-1" />
-      </div>
-      <ResponsiveContainer width="100%" height={220}>
-        <LineChart data={data}>
-          <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.15)" />
-          <XAxis dataKey="time" stroke="rgba(255,255,255,0.6)" fontSize={10} />
-          <YAxis stroke="rgba(255,255,255,0.6)" fontSize={10} tickFormatter={(v) => `Rp${v}`} />
-          <Tooltip
-            contentStyle={{ backgroundColor: 'rgba(15,23,42,0.9)', border: '1px solid rgba(255,255,255,0.2)', borderRadius: 8 }}
-            labelStyle={{ color: '#e2e8f0' }}
-            formatter={(val, name) => [`Rp ${val.toLocaleString('id-ID')}`, name === 'periodCost' ? 'Biaya Listrik' : 'Efisiensi']}
-            labelFormatter={(label, payload) => payload?.[0]?.payload?.fullDate || label}
-          />
-          <Legend />
-          <Line isAnimationActive={false} type="monotone" dataKey="periodCost" stroke="#facc15" strokeWidth={2} dot={false} name="Biaya Listrik" />
-          <Line isAnimationActive={false} type="monotone" dataKey="periodEfficiency" stroke="#4ade80" strokeWidth={2} dot={false} name="Efisiensi" />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
+    <ResponsiveContainer width="100%" height={240} minWidth={0}>
+      <LineChart data={rows} margin={{ left: 4, right: 24, top: 22, bottom: 14 }}>
+        <CartesianGrid vertical={false} stroke="#2b3b52" strokeDasharray="4 4" />
+        <XAxis dataKey="time" tickLine={false} stroke="#a6b8cf" fontSize={13} minTickGap={24} />
+        <YAxis width="auto" tickLine={false} axisLine={false} stroke="#a6b8cf" fontSize={13}
+          domain={water ? [0, 2] : ['auto', 'auto']} ticks={water ? [0, 1, 2] : undefined}
+          tickFormatter={n => water ? levels[n] : n.toLocaleString('id-ID', { notation: 'compact', maximumFractionDigits: 2 })} />
+        <Tooltip contentStyle={{ background: '#0b1220', border: '1px solid #465a74', borderRadius: 8 }}
+          labelFormatter={(label, payload) => payload?.[0]?.payload?.date ?? label}
+          formatter={value => water ? levels[value] : number(value, digits)} />
+        {cost && <Legend />}
+        <Line type={water ? 'stepAfter' : 'linear'} dataKey={key} name={cost ? 'Biaya listrik' : chart.title}
+          stroke={color} dot={dots} strokeWidth={2.5} isAnimationActive={false} />
+        {cost && <Line dataKey="savings" name="Selisih terhadap gas" stroke="#9bffbd" strokeDasharray="6 3" dot={dots} strokeWidth={2.5} isAnimationActive={false} />}
+      </LineChart>
+    </ResponsiveContainer>
   )
 }
 
-export default StatsView
+function StatsView({ isAdmin, plc }) {
+  const [global, setGlobal] = useState('1h')
+  const [overrides, setOverrides] = useState({})
+  const [results, setResults] = useState({})
+  const [attempt, setAttempt] = useState(0)
+  const selected = useMemo(() => [...new Set(charts.map(c => overrides[c.key] || global))], [global, overrides])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    function load(key, promise) {
+      promise.catch(err => ({ error: err.message })).then(result => {
+        if (!signal.aborted) setResults(prev => ({ ...prev, [key]: result }))
+      })
+    }
+    for (const range of selected) load(range, history(range, signal, plc.id).then(rows => ({ rows })))
+    load('rates', loadRates(signal, plc.id))
+    return () => controller.abort()
+  }, [selected, attempt, plc.id])
+
+  const costResult = useMemo(() => {
+    const result = results[overrides.cost || global]
+    const rates = results.rates
+    if (!result?.rows) return result
+    if (!rates || rates.error) return rates
+    if (rates.missing) {
+      return { error: rates.uninitialized
+        ? `Tarif ${plc.line} belum diinisialisasi. Hubungi admin database.`
+        : `Tarif ${plc.line} belum diatur. Admin dapat mengaturnya di Monitoring.` }
+    }
+    return { rows: withCosts(result.rows, rates) }
+  }, [results, overrides.cost, global, plc.line])
+
+  return (
+    <>
+      <div className="page-title">
+        <h1>Statistik Water Heater <span>{plc.line}</span></h1>
+        <label className="range-all">Semua grafik
+          <Range label="Semua grafik" value={selected.length === 1 ? selected[0] : ''} onChange={value => { setGlobal(value); setOverrides({}) }} />
+        </label>
+      </div>
+      <div className="plots">
+        {charts.map(chart => <section className="panel" key={chart.key}>
+          <div className="panel-title">
+            <h2>{chart.title}{chart.unit && ` (${chart.unit})`}</h2>
+            <Range label={`Rentang ${chart.title}`} value={overrides[chart.key] || global}
+              onChange={value => setOverrides({ ...overrides, [chart.key]: value })} />
+          </div>
+          <Plot chart={chart} result={chart.key === 'cost' ? costResult : results[overrides[chart.key] || global]}
+            retry={() => { setResults({}); setAttempt(attempt + 1) }} />
+        </section>)}
+      </div>
+      {isAdmin && <section className="panel reports">
+        <div className="panel-title"><h2><FileDown />Laporan PDF</h2></div>
+        <LogDownload plc={plc} />
+        <DailyEfficiencyDownload plc={plc} />
+      </section>}
+    </>
+  )
+}
+
+export default memo(StatsView)

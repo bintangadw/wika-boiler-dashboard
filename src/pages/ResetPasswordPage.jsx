@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import logo from '../assets/logo_wika_beton_baru-removebg-preview.png'
-const API_BASE = `http://${window.location.hostname}:4000`
+import { api } from '../session'
 
 function ResetPasswordPage({ token, onResetSuccess }) {
   const [newPassword, setNewPassword] = useState('')
@@ -20,7 +20,7 @@ function ResetPasswordPage({ token, onResetSuccess }) {
     setError('')
 
     try {
-      const res = await fetch(`${API_BASE}/api/reset-password`, {
+      const res = await fetch(`${api}/reset-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token, newPassword }),
@@ -33,7 +33,7 @@ function ResetPasswordPage({ token, onResetSuccess }) {
       }
 
       onResetSuccess()
-    } catch (err) {
+    } catch {
       setError('Gagal terhubung ke server')
     }
   }

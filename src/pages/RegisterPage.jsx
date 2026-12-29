@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import logo from '../assets/logo_wika_beton_baru-removebg-preview.png'
-const API_BASE = `http://${window.location.hostname}:4000`
+import { api } from '../session'
 
 function RegisterPage({ onRegisterSuccess, onGoToLogin }) {
   const [email, setEmail] = useState('')
@@ -21,7 +21,7 @@ function RegisterPage({ onRegisterSuccess, onGoToLogin }) {
   setError('')
 
   try {
-    const res = await fetch(`${API_BASE}/api/register`, {
+    const res = await fetch(`${api}/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
@@ -34,7 +34,7 @@ function RegisterPage({ onRegisterSuccess, onGoToLogin }) {
     }
 
     onRegisterSuccess()
-  } catch (err) {
+  } catch {
     setError('Gagal terhubung ke server')
   }
 }

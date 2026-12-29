@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import logo from '../assets/logo_wika_beton_baru-removebg-preview.png'
-const API_BASE = `http://${window.location.hostname}:4000`
+import { api } from '../session'
 
 function ForgotPasswordPage({ onGoToLogin }) {
   const [email, setEmail] = useState('')
@@ -17,14 +17,14 @@ function ForgotPasswordPage({ onGoToLogin }) {
     setMessage('')
 
     try {
-      const res = await fetch(`${API_BASE}/api/forgot-password`, {
+      const res = await fetch(`${api}/forgot-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
       })
       const data = await res.json()
       setMessage(data.message)
-    } catch (err) {
+    } catch {
       setError('Gagal terhubung ke server')
     }
   }
